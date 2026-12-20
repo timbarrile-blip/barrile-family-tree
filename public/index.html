@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Barrile Family Tree — Mom's Side</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,560;9..144,700&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <p class="eyebrow">Pietraperzia, Sicily, Italy</p>
+      <h1>Barrile Family Tree</h1>
+      <p class="subtitle">Mom's Side</p>
+    </div>
+    <nav class="tabs" aria-label="Main">
+      <button data-view="tree" class="active">Tree</button>
+      <button data-view="directory">Directory</button>
+      <button data-view="notes">Notes & sources</button>
+      <button data-view="suggest">Suggest a change</button>
+      <button data-view="admin">Admin</button>
+    </nav>
+  </header>
+
+  <main>
+    <section id="view-tree" class="view active">
+      <div class="toolbar">
+        <label class="search">
+          <span>Search</span>
+          <input id="tree-search" type="search" placeholder="Find a name" autocomplete="off" />
+        </label>
+        <label>
+          <span>Branch</span>
+          <select id="branch-filter"></select>
+        </label>
+        <label>
+          <span>Generation</span>
+          <select id="generation-filter"></select>
+        </label>
+        <div class="zoom-controls">
+          <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
+          <button type="button" id="zoom-fit">Fit</button>
+          <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
+        </div>
+      </div>
+      <p class="hint">Drag to pan. Pinch or use the buttons to zoom. Tap a person for family details. Living people are shown by name only.</p>
+      <div id="tree-stage" class="tree-stage">
+        <div id="tree-canvas" class="tree-canvas"></div>
+      </div>
+    </section>
+
+    <section id="view-directory" class="view">
+      <div class="toolbar">
+        <label class="search">
+          <span>Search the directory</span>
+          <input id="dir-search" type="search" placeholder="Name or relationship" autocomplete="off" />
+        </label>
+        <label>
+          <span>Branch</span>
+          <select id="dir-branch"></select>
+        </label>
+      </div>
+      <div id="directory" class="directory"></div>
+    </section>
+
+    <section id="view-notes" class="view">
+      <div id="notes" class="notes"></div>
+    </section>
+
+    <section id="view-suggest" class="view">
+      <form id="suggest-form" class="panel form">
+        <h2>Add a name or suggest a change</h2>
+        <p>Anyone with this link can send a suggestion. It stays in Tim's review queue and does not change the tree until he approves it.</p>
+        <label>What are you sending?
+          <select name="type" id="suggest-type">
+            <option value="add">Add a new person</option>
+            <option value="edit">Edit an existing person</option>
+          </select>
+        </label>
+        <div id="add-fields">
+          <label>Connected relative
+            <select name="connectedId" id="connected-id"></select>
+          </label>
+          <label>Relationship
+            <select name="relationship">
+              <option value="child">Child</option>
+              <option value="spouse">Spouse</option>
+              <option value="parent">Parent</option>
+              <option value="sibling">Sibling</option>
+            </select>
+          </label>
+        </div>
+        <div id="edit-fields" hidden>
+          <label>Person to correct
+            <select name="personId" id="edit-person"></select>
+          </label>
+          <label>Corrected relationship, if needed
+            <input name="relationshipLabel" maxlength="160" />
+          </label>
+        </div>
+        <label>Full name
+          <input name="fullName" required maxlength="120" />
+        </label>
+        <fieldset class="living-toggle">
+          <legend>This person is</legend>
+          <label><input type="radio" name="living" value="living" checked /> Living</label>
+          <label><input type="radio" name="living" value="deceased" /> Deceased</label>
+        </fieldset>
+        <div id="deceased-fields" hidden>
+          <label>Birth year or date
+            <input name="birthYear" maxlength="40" />
+          </label>
+          <label>Death year or date
+            <input name="deathYear" maxlength="40" />
+          </label>
+          <label>Source note
+            <textarea name="sourceNote" rows="3" maxlength="800"></textarea>
+          </label>
+        </div>
+        <p class="privacy-note">For a living person, only the name and relationship are kept.</p>
+        <label>Submitted by
+          <input name="submittedBy" required maxlength="80" />
+        </label>
+        <label>Optional note for Tim
+          <textarea name="note" rows="3" maxlength="800"></textarea>
+        </label>
+        <button type="submit" class="primary">Send for review</button>
+        <p id="suggest-status" class="status" role="status"></p>
+      </form>
+    </section>
+
+    <section id="view-admin" class="view">
+      <div id="admin-login" class="panel form">
+        <h2>Admin review</h2>
+        <p>Tim's review queue is locked. Enter the admin passcode.</p>
+        <label>Passcode
+          <input id="admin-passcode" type="password" autocomplete="current-password" />
+        </label>
+        <button type="button" id="admin-login-btn" class="primary">Unlock</button>
+        <p id="admin-login-status" class="status" role="status"></p>
+      </div>
+      <div id="admin-app" hidden>
+        <div class="admin-bar">
+          <h2>Review queue</h2>
+          <div>
+            <button type="button" id="export-btn">Export JSON</button>
+            <button type="button" id="admin-logout">Sign out</button>
+          </div>
+        </div>
+        <div id="pending-list" class="stack"></div>
+        <section class="panel">
+          <h3>Edit the live tree</h3>
+          <form id="admin-person-form" class="form compact">
+            <label>Person
+              <select id="admin-person-select"></select>
+            </label>
+            <label>Name <input id="admin-name" /></label>
+            <label>Relationship <input id="admin-rel" /></label>
+            <label class="check"><input id="admin-living" type="checkbox" /> Living</label>
+            <div id="admin-detail-fields">
+              <label>Birth <input id="admin-birth" /></label>
+              <label>Death <input id="admin-death" /></label>
+              <label>Notes <textarea id="admin-notes" rows="3"></textarea></label>
+            </div>
+            <div class="row-actions">
+              <button type="submit" class="primary">Save person</button>
+              <button type="button" id="admin-delete">Remove person</button>
+            </div>
+          </form>
+          <form id="admin-add-form" class="form compact">
+            <h3>Add a person directly</h3>
+            <label>Name <input id="new-name" required /></label>
+            <label>Connect to
+              <select id="new-connected"></select>
+            </label>
+            <label>As
+              <select id="new-relationship">
+                <option value="">No connection yet</option>
+                <option value="child">Child</option>
+                <option value="spouse">Spouse</option>
+                <option value="parent">Parent</option>
+                <option value="sibling">Sibling</option>
+              </select>
+            </label>
+            <label class="check"><input id="new-living" type="checkbox" checked /> Living</label>
+            <button type="submit" class="primary">Add to live tree</button>
+          </form>
+        </section>
+        <section class="panel">
+          <h3>History</h3>
+          <div id="history-list" class="stack"></div>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <aside id="drawer" class="drawer" hidden>
+    <button type="button" id="drawer-close" class="drawer-close" aria-label="Close">×</button>
+    <div id="drawer-body"></div>
+  </aside>
+  <div id="drawer-backdrop" class="backdrop" hidden></div>
+
+  <footer>
+    <p>Living people shown by name only · * = likely, not yet confirmed</p>
+  </footer>
+  <script src="/app.js"></script>
+</body>
+</html>
