@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
   <title>Barrile Family Tree — Mom's Side</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -10,202 +11,261 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <header class="top">
+  <header class="top-bar">
     <div class="brand">
       <p class="eyebrow">Pietraperzia, Sicily, Italy</p>
       <h1>Barrile Family Tree</h1>
       <p class="subtitle">Mom's Side</p>
     </div>
-    <nav class="tabs" aria-label="Main">
-      <button data-view="tree" class="active">Tree</button>
-      <button data-view="directory">Directory</button>
-      <button data-view="notes">Notes & sources</button>
-      <button data-view="suggest">Suggest a change</button>
-      <button data-view="admin">Admin</button>
-    </nav>
+    <div class="top-actions">
+      <button type="button" id="add-someone" class="btn btn-add">+ Add Someone</button>
+      <button type="button" id="print-btn" class="btn btn-print">Print / Save PDF</button>
+    </div>
   </header>
 
+  <section class="search-panel" aria-label="Find a family member">
+    <label class="search-label" for="family-search">Search for a family member...</label>
+    <input id="family-search" type="search" placeholder="Search for a family member..." autocomplete="off" />
+    <div id="search-results" class="search-results" hidden></div>
+  </section>
+
+  <section class="tree-toolbar" aria-label="Tree controls">
+    <button type="button" id="show-family" class="btn">Show a family</button>
+    <div class="zoom-controls">
+      <button type="button" id="zoom-out" class="btn">Zoom Out</button>
+      <button type="button" id="zoom-fit" class="btn">Fit to Screen</button>
+      <button type="button" id="zoom-in" class="btn">Zoom In</button>
+    </div>
+  </section>
+
+  <p class="hint no-print">Tap a name to see family and add someone. Drag to move around. Use Show a family if the tree feels too big.</p>
+  <p id="view-label" class="view-label">Showing Vincenzo and Maria's family</p>
+
+  <div class="print-title" aria-hidden="true">
+    <h1>Barrile Family Tree</h1>
+    <p>Mom's Side · Pietraperzia, Sicily, Italy</p>
+    <p>Living people are shown by name and relationship only.</p>
+  </div>
+
   <main>
-    <section id="view-tree" class="view active">
-      <div class="toolbar">
-        <label class="search">
-          <span>Search</span>
-          <input id="tree-search" type="search" placeholder="Find a name" autocomplete="off" />
-        </label>
-        <label>
-          <span>Branch</span>
-          <select id="branch-filter"></select>
-        </label>
-        <label>
-          <span>Generation</span>
-          <select id="generation-filter"></select>
-        </label>
-        <div class="zoom-controls">
-          <button type="button" id="zoom-out" aria-label="Zoom out">−</button>
-          <button type="button" id="zoom-fit">Fit</button>
-          <button type="button" id="zoom-in" aria-label="Zoom in">+</button>
-        </div>
-      </div>
-      <p class="hint">Drag to pan. Pinch or use the buttons to zoom. Tap a person for family details. Living people are shown by name only.</p>
-      <div id="tree-stage" class="tree-stage">
-        <div id="tree-canvas" class="tree-canvas"></div>
-      </div>
+    <div id="tree-stage" class="tree-stage">
+      <div id="tree-canvas" class="tree-canvas"></div>
+    </div>
+    <div id="print-tree" class="print-tree" hidden></div>
+    <section id="other-people" class="other-people" hidden>
+      <h2>Other family members</h2>
+      <div id="other-people-list" class="other-people-list"></div>
     </section>
+  </main>
 
-    <section id="view-directory" class="view">
-      <div class="toolbar">
-        <label class="search">
-          <span>Search the directory</span>
-          <input id="dir-search" type="search" placeholder="Name or relationship" autocomplete="off" />
-        </label>
-        <label>
-          <span>Branch</span>
-          <select id="dir-branch"></select>
-        </label>
-      </div>
-      <div id="directory" class="directory"></div>
-    </section>
+  <footer class="site-footer no-print">
+    <p>Living people are shown by name only. A star (*) means a likely link that is not yet confirmed.</p>
+    <div class="footer-actions">
+      <button type="button" id="notes-btn" class="text-btn">Family notes</button>
+      <button type="button" id="admin-btn" class="text-btn">Tim's Admin</button>
+    </div>
+  </footer>
 
-    <section id="view-notes" class="view">
-      <div id="notes" class="notes"></div>
-    </section>
+  <div id="person-modal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="person-name">
+      <button type="button" class="modal-close" data-close="person-modal" aria-label="Close">Close</button>
+      <div id="person-body"></div>
+    </div>
+  </div>
 
-    <section id="view-suggest" class="view">
-      <form id="suggest-form" class="panel form">
-        <h2>Add a name or suggest a change</h2>
-        <p>Anyone with this link can send a suggestion. It stays in Tim's review queue and does not change the tree until he approves it.</p>
-        <label>What are you sending?
-          <select name="type" id="suggest-type">
-            <option value="add">Add a new person</option>
-            <option value="edit">Edit an existing person</option>
-          </select>
-        </label>
-        <div id="add-fields">
-          <label>Connected relative
-            <select name="connectedId" id="connected-id"></select>
-          </label>
-          <label>Relationship
-            <select name="relationship">
-              <option value="child">Child</option>
-              <option value="spouse">Spouse</option>
-              <option value="parent">Parent</option>
-              <option value="sibling">Sibling</option>
-            </select>
-          </label>
+  <div id="add-modal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="add-title">
+      <button type="button" class="modal-close" data-close="add-modal" aria-label="Close">Close</button>
+      <form id="add-form" class="stack-form">
+        <h2 id="add-title">Add a family member</h2>
+        <p id="add-intro">Tell Tim who to add. He will look it over before it appears on the tree.</p>
+
+        <div id="connected-summary" class="connected-summary" hidden>
+          <p id="connected-text"></p>
+          <button type="button" id="change-relative" class="text-btn">Choose a different person</button>
         </div>
-        <div id="edit-fields" hidden>
-          <label>Person to correct
-            <select name="personId" id="edit-person"></select>
-          </label>
-          <label>Corrected relationship, if needed
-            <input name="relationshipLabel" maxlength="160" />
-          </label>
+
+        <div id="relative-picker">
+          <label for="relative-search">Who is this person related to?</label>
+          <input id="relative-search" type="search" placeholder="Type a family member's name" autocomplete="off" />
+          <div id="relative-results" class="search-results inline" hidden></div>
+          <input type="hidden" id="connected-id" />
         </div>
-        <label>Full name
-          <input name="fullName" required maxlength="120" />
-        </label>
-        <fieldset class="living-toggle">
-          <legend>This person is</legend>
-          <label><input type="radio" name="living" value="living" checked /> Living</label>
-          <label><input type="radio" name="living" value="deceased" /> Deceased</label>
+
+        <fieldset class="choice-set">
+          <legend>How are they related?</legend>
+          <div class="choice-row">
+            <label class="choice"><input type="radio" name="relationship" value="child" /> Child</label>
+            <label class="choice"><input type="radio" name="relationship" value="spouse" /> Spouse</label>
+            <label class="choice"><input type="radio" name="relationship" value="parent" /> Parent</label>
+          </div>
         </fieldset>
+
+        <label for="full-name">Their name
+          <input id="full-name" name="fullName" required maxlength="120" />
+        </label>
+
+        <fieldset class="choice-set">
+          <legend>This person is</legend>
+          <div class="choice-row">
+            <label class="choice"><input type="radio" name="living" value="living" checked /> Living</label>
+            <label class="choice"><input type="radio" name="living" value="deceased" /> Deceased</label>
+          </div>
+        </fieldset>
+
         <div id="deceased-fields" hidden>
-          <label>Birth year or date
-            <input name="birthYear" maxlength="40" />
+          <label for="birth-year">Birth year or date
+            <input id="birth-year" name="birthYear" maxlength="40" />
           </label>
-          <label>Death year or date
-            <input name="deathYear" maxlength="40" />
-          </label>
-          <label>Source note
-            <textarea name="sourceNote" rows="3" maxlength="800"></textarea>
+          <label for="death-year">Death year or date
+            <input id="death-year" name="deathYear" maxlength="40" />
           </label>
         </div>
-        <p class="privacy-note">For a living person, only the name and relationship are kept.</p>
-        <label>Submitted by
-          <input name="submittedBy" required maxlength="80" />
-        </label>
-        <label>Optional note for Tim
-          <textarea name="note" rows="3" maxlength="800"></textarea>
-        </label>
-        <button type="submit" class="primary">Send for review</button>
-        <p id="suggest-status" class="status" role="status"></p>
-      </form>
-    </section>
+        <p class="privacy-note">If they are living, only the name and relationship are kept.</p>
 
-    <section id="view-admin" class="view">
-      <div id="admin-login" class="panel form">
-        <h2>Admin review</h2>
-        <p>Tim's review queue is locked. Enter the admin passcode.</p>
-        <label>Passcode
+        <label for="your-name">Your name <span class="optional">(optional)</span>
+          <input id="your-name" name="submittedBy" maxlength="80" />
+        </label>
+
+        <button type="submit" class="btn btn-add btn-block">Send to Tim for Approval</button>
+        <p id="add-status" class="status" role="status"></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="correct-modal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="correct-title">
+      <button type="button" class="modal-close" data-close="correct-modal" aria-label="Close">Close</button>
+      <form id="correct-form" class="stack-form">
+        <h2 id="correct-title">Suggest a correction</h2>
+        <p id="correct-intro"></p>
+        <input type="hidden" id="correct-person-id" />
+        <label for="correct-name">Correct name
+          <input id="correct-name" required maxlength="120" />
+        </label>
+        <label for="correct-rel">Correct relationship, if needed
+          <input id="correct-rel" maxlength="160" />
+        </label>
+        <fieldset class="choice-set">
+          <legend>This person is</legend>
+          <div class="choice-row">
+            <label class="choice"><input type="radio" name="correctLiving" value="living" /> Living</label>
+            <label class="choice"><input type="radio" name="correctLiving" value="deceased" /> Deceased</label>
+          </div>
+        </fieldset>
+        <div id="correct-deceased-fields" hidden>
+          <label for="correct-birth">Birth year or date
+            <input id="correct-birth" maxlength="40" />
+          </label>
+          <label for="correct-death">Death year or date
+            <input id="correct-death" maxlength="40" />
+          </label>
+        </div>
+        <label for="correct-note">What should Tim know?
+          <textarea id="correct-note" rows="3" maxlength="800"></textarea>
+        </label>
+        <label for="correct-your-name">Your name <span class="optional">(optional)</span>
+          <input id="correct-your-name" maxlength="80" />
+        </label>
+        <button type="submit" class="btn btn-add btn-block">Send to Tim for Approval</button>
+        <p id="correct-status" class="status" role="status"></p>
+      </form>
+    </div>
+  </div>
+
+  <div id="family-modal" class="modal" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="family-title">
+      <button type="button" class="modal-close" data-close="family-modal" aria-label="Close">Close</button>
+      <h2 id="family-title">Show a family</h2>
+      <p>Pick a smaller part of the tree so it is easier to read.</p>
+      <div id="family-choices" class="family-choices"></div>
+    </div>
+  </div>
+
+  <div id="notes-modal" class="modal" hidden>
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="notes-title">
+      <button type="button" class="modal-close" data-close="notes-modal" aria-label="Close">Close</button>
+      <h2 id="notes-title">Family notes</h2>
+      <div id="notes-body" class="notes-body"></div>
+    </div>
+  </div>
+
+  <div id="admin-modal" class="modal" hidden>
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="admin-title">
+      <button type="button" class="modal-close" data-close="admin-modal" aria-label="Close">Close</button>
+      <div id="admin-login">
+        <h2 id="admin-title">Tim's Admin</h2>
+        <p>This page is only for Tim. Enter the passcode to review family suggestions.</p>
+        <label for="admin-passcode">Passcode
           <input id="admin-passcode" type="password" autocomplete="current-password" />
         </label>
-        <button type="button" id="admin-login-btn" class="primary">Unlock</button>
+        <button type="button" id="admin-login-btn" class="btn btn-add btn-block">Sign in</button>
         <p id="admin-login-status" class="status" role="status"></p>
       </div>
       <div id="admin-app" hidden>
         <div class="admin-bar">
-          <h2>Review queue</h2>
-          <div>
-            <button type="button" id="export-btn">Export JSON</button>
-            <button type="button" id="admin-logout">Sign out</button>
+          <h2>Waiting for approval</h2>
+          <div class="admin-bar-actions">
+            <button type="button" id="export-btn" class="btn">Download a copy</button>
+            <button type="button" id="admin-logout" class="btn">Sign out</button>
           </div>
         </div>
         <div id="pending-list" class="stack"></div>
-        <section class="panel">
-          <h3>Edit the live tree</h3>
-          <form id="admin-person-form" class="form compact">
-            <label>Person
-              <select id="admin-person-select"></select>
+
+        <section class="admin-section">
+          <h3>Change someone already on the tree</h3>
+          <form id="admin-person-form" class="stack-form">
+            <label for="admin-person-search">Find a person
+              <input id="admin-person-search" type="search" placeholder="Type a name" autocomplete="off" />
             </label>
-            <label>Name <input id="admin-name" /></label>
-            <label>Relationship <input id="admin-rel" /></label>
-            <label class="check"><input id="admin-living" type="checkbox" /> Living</label>
+            <div id="admin-person-results" class="search-results inline" hidden></div>
+            <input type="hidden" id="admin-person-select" />
+            <label for="admin-name">Name <input id="admin-name" /></label>
+            <label for="admin-rel">Relationship <input id="admin-rel" /></label>
+            <label class="choice"><input id="admin-living" type="checkbox" /> Living</label>
             <div id="admin-detail-fields">
-              <label>Birth <input id="admin-birth" /></label>
-              <label>Death <input id="admin-death" /></label>
-              <label>Notes <textarea id="admin-notes" rows="3"></textarea></label>
+              <label for="admin-birth">Birth <input id="admin-birth" /></label>
+              <label for="admin-death">Death <input id="admin-death" /></label>
+              <label for="admin-notes">Notes <textarea id="admin-notes" rows="3"></textarea></label>
             </div>
             <div class="row-actions">
-              <button type="submit" class="primary">Save person</button>
-              <button type="button" id="admin-delete">Remove person</button>
+              <button type="submit" class="btn btn-add">Save</button>
+              <button type="button" id="admin-delete" class="btn">Remove from the tree</button>
             </div>
           </form>
-          <form id="admin-add-form" class="form compact">
-            <h3>Add a person directly</h3>
-            <label>Name <input id="new-name" required /></label>
-            <label>Connect to
-              <select id="new-connected"></select>
+        </section>
+
+        <section class="admin-section">
+          <h3>Add someone directly</h3>
+          <form id="admin-add-form" class="stack-form">
+            <label for="new-name">Name <input id="new-name" required /></label>
+            <label for="new-connected-search">Connect to
+              <input id="new-connected-search" type="search" placeholder="Type a family member's name" autocomplete="off" />
             </label>
-            <label>As
+            <div id="new-connected-results" class="search-results inline" hidden></div>
+            <input type="hidden" id="new-connected" />
+            <label for="new-relationship">As
               <select id="new-relationship">
                 <option value="">No connection yet</option>
                 <option value="child">Child</option>
                 <option value="spouse">Spouse</option>
                 <option value="parent">Parent</option>
-                <option value="sibling">Sibling</option>
               </select>
             </label>
-            <label class="check"><input id="new-living" type="checkbox" checked /> Living</label>
-            <button type="submit" class="primary">Add to live tree</button>
+            <label class="choice"><input id="new-living" type="checkbox" checked /> Living</label>
+            <button type="submit" class="btn btn-add">Add to the tree</button>
           </form>
         </section>
-        <section class="panel">
-          <h3>History</h3>
+
+        <section class="admin-section">
+          <h3>Recent changes</h3>
           <div id="history-list" class="stack"></div>
         </section>
       </div>
-    </section>
-  </main>
+    </div>
+  </div>
 
-  <aside id="drawer" class="drawer" hidden>
-    <button type="button" id="drawer-close" class="drawer-close" aria-label="Close">×</button>
-    <div id="drawer-body"></div>
-  </aside>
-  <div id="drawer-backdrop" class="backdrop" hidden></div>
-
-  <footer>
-    <p>Living people shown by name only · * = likely, not yet confirmed</p>
-  </footer>
+  <div id="modal-backdrop" class="backdrop" hidden></div>
   <script src="/app.js"></script>
 </body>
 </html>
