@@ -1,43 +1,47 @@
-const GEN_LABELS = {
-  "-8": "6x-great-grandparents",
-  "-7": "5x-great-grandparents",
-  "-6": "4x-great-grandparents",
-  "-5": "3x-great-grandparents",
-  "-4": "2x-great-grandparents",
-  "-3": "Great-grandparents",
-  "-2": "Grandparents",
-  "-1": "Parents",
-  "0": "Tim's generation",
-  "1": "Next generation",
-};
+const CARD_W = 176;
+const CARD_H = 118;
+const COUPLE_GAP = 10;
+const JOIN_W = 18;
+const UNIT_GAP = 32;
+const LEVEL_GAP = 132;
+const PAD = 36;
 
-const BRANCH_LABELS = {
-  all: "All branches",
-  ancestors: "Earlier Barrile, Vitale & Bonaffini",
-  salvaggio: "Salvaggio & Costa",
-  brooks: "Brooks & Farrand",
-  barrile: "Tim's Barrile line",
-  philipw: "Philip W.",
-  kenyon: "Kenyon",
-  salvatore: "Salvatore",
-  lacava: "LaCava",
-  anthony: "Anthony & Tony",
-  joseph: "Joseph F.",
-  vinci: "Vinci",
-  bill: "Bill, Donna, Jim & Barbara",
-};
+const FAMILY_CHOICES = [
+  { id: "home", label: "Vincenzo and Maria's family" },
+  { id: "ancestors", label: "Include earlier family" },
+  { id: "all", label: "The whole family" },
+  { id: "philip", label: "Philip and Ruth's family", root: "philip-barrile" },
+  { id: "kenyon", label: "May and Don Kenyon's family", root: "may-kenyon" },
+  { id: "philipw", label: "Philip W. and Janet's family", root: "philip-w" },
+  { id: "tim", label: "Richard and Diane's family", root: "richard-barrile" },
+  { id: "salvatore", label: "Salvatore and Roberta's family", root: "salvatore-barrile" },
+  { id: "nancy", label: "Nancy and Sam LaCava's family", root: "nancy-lacava" },
+  { id: "anthony", label: "Anthony and Josephine's family", root: "anthony-barrile" },
+  { id: "joseph", label: "Joseph and Mary's family", root: "joseph-barrile" },
+  { id: "vinci", label: "Rose and Michele Vinci's family", root: "rose-vinci" },
+  { id: "bill", label: "Bill, Donna, Jim, and Barbara's family", root: "biaggio-barrile" },
+];
 
 const state = {
   tree: null,
   notes: null,
-  view: "tree",
-  scale: 0.72,
-  x: 24,
+  scope: "home",
+  ancestorDepth: 2,
+  collapsed: new Set(),
+  defaultCollapsedReady: false,
+  highlightId: "",
+  scale: 1,
+  x: 16,
   y: 16,
   dragging: false,
   lastX: 0,
   lastY: 0,
+  pointers: new Map(),
+  pinchStart: 0,
+  pinchScale: 1,
+  printBackup: null,
   admin: false,
+  layout: null,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -50,7 +54,7 @@ async function api(path, options) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(data.error || "Request failed");
+    const err = new Error(data.error || "Something went wrong. Please try again.");
     err.status = res.status;
     throw err;
   }
@@ -67,102 +71,297 @@ function spousesOf(id) {
     .map((u) => (u.a === id ? u.b : u.a));
 }
 
+function birthParentsOf(id) {
+  return state.tree.links.filter((l) => l.child === id && l.kind !== "step").map((l) => l.parent);
+}
+
+function birthChildrenOf(id) {
+  return state.tree.links.filter((l) => l.parent === id && l.kind !== "step").map((l) => l.child);
+}
+
 function parentsOf(id) {
   return state.tree.links.filter((l) => l.child === id).map((l) => l.parent);
 }
 
 function childrenOf(id) {
-  return state.tree.links.filter((l) => l.parent === id).map((l) => l.child);
+  return [...new Set(state.tree.links.filter((l) => l.parent === id).map((l) => l.child))];
 }
 
 function siblingsOf(id) {
-  const parents = new Set(parentsOf(id));
+  const parents = new Set(birthParentsOf(id));
   const sibs = new Set();
   for (const link of state.tree.links) {
+    if (link.kind === "step") continue;
     if (parents.has(link.parent) && link.child !== id) sibs.add(link.child);
   }
   return [...sibs];
 }
 
+function yearOnly(value) {
+  const match = String(value || "").match(/\d{4}/);
+  return match ? match[0] : String(value || "");
+}
+
 function years(person) {
-  if (person.living) return "";
-  if (person.birth && person.death) return `${person.birth} – ${person.death}`;
-  if (person.birth) return `b. ${person.birth}`;
-  if (person.death) return `d. ${person.death}`;
+  if (!person || person.living) return "";
+  if (person.birth && person.death) return `${yearOnly(person.birth)} – ${yearOnly(person.death)}`;
+  if (person.birth) return `Born ${yearOnly(person.birth)}`;
+  if (person.death) return `Died ${yearOnly(person.death)}`;
   return "";
 }
 
-function buildCards() {
-  const byId = peopleById();
-  const used = new Set();
-  const cards = [];
-  const unions = [...state.tree.unions].sort((a, b) => a.id.localeCompare(b.id));
-  for (const union of unions) {
-    const a = byId.get(union.a);
-    const b = byId.get(union.b);
-    if (!a || !b || used.has(a.id) || used.has(b.id)) continue;
-    if (a.generation !== b.generation) continue;
-    const primary = a.order <= b.order ? a : b;
-    const spouse = primary.id === a.id ? b : a;
-    used.add(a.id);
-    used.add(b.id);
-    cards.push({
-      id: primary.id,
-      memberIds: [primary.id, spouse.id],
-      person: primary,
-      spouse,
-      generation: primary.generation,
-      order: Math.min(primary.order, spouse.order),
-      branch: primary.branch,
-    });
-  }
-  for (const person of state.tree.people) {
-    if (used.has(person.id)) continue;
-    cards.push({
-      id: person.id,
-      memberIds: [person.id],
-      person,
-      spouse: null,
-      generation: person.generation,
-      order: person.order,
-      branch: person.branch,
-    });
-  }
-  return cards;
+function escapeHtml(value) {
+  return String(value || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
-function layoutCards(cards) {
-  const gens = [...new Set(cards.map((c) => c.generation))].sort((a, b) => a - b);
-  const cardW = 168;
-  const cardH = 78;
-  const gapX = 14;
-  const gapY = 54;
-  const left = 36;
-  let y = 18;
-  const placed = [];
-  for (const gen of gens) {
-    const row = cards.filter((c) => c.generation === gen).sort((a, b) => a.order - b.order || a.person.name.localeCompare(b.person.name));
-    let x = left;
-    for (const card of row) {
-      placed.push({ ...card, x, y, w: cardW, h: cardH });
-      x += cardW + gapX;
-    }
-    y += cardH + gapY;
+function personHaystack(person) {
+  return [person.name, person.rel, ...(person.aliases || [])].join(" ").toLowerCase();
+}
+
+function searchPeople(query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  return state.tree.people
+    .filter((person) => personHaystack(person).includes(q))
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .slice(0, 12);
+}
+
+function sharedChildren(a, b) {
+  const kidsA = new Set(birthChildrenOf(a));
+  return birthChildrenOf(b).filter((id) => kidsA.has(id)).length;
+}
+
+function preferredSpouse(personId, visible) {
+  const byId = peopleById();
+  const options = spousesOf(personId)
+    .filter((id) => visible.has(id) && byId.has(id))
+    .map((id) => byId.get(id));
+  if (!options.length) return null;
+  options.sort((a, b) => {
+    const childDiff = sharedChildren(personId, b.id) - sharedChildren(personId, a.id);
+    if (childDiff) return childDiff;
+    return (a.order || 0) - (b.order || 0);
+  });
+  return options[0];
+}
+
+function descendantsOf(rootIds) {
+  const seen = new Set();
+  const stack = [...rootIds];
+  while (stack.length) {
+    const id = stack.pop();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const child of birthChildrenOf(id)) stack.push(child);
   }
-  const width = Math.max(800, ...placed.map((c) => c.x + c.w + 24));
-  const height = y + 12;
-  return { placed, width, height, gens };
+  return seen;
+}
+
+function ancestorsOf(rootIds, depth = Infinity) {
+  const seen = new Set();
+  const stack = rootIds.map((id) => ({ id, depth: 0 }));
+  while (stack.length) {
+    const { id, depth: current } = stack.pop();
+    if (current >= depth) continue;
+    for (const parent of birthParentsOf(id)) {
+      if (seen.has(parent)) continue;
+      seen.add(parent);
+      stack.push({ id: parent, depth: current + 1 });
+    }
+  }
+  return seen;
+}
+
+function addSpouses(ids) {
+  const next = new Set(ids);
+  for (const id of ids) {
+    for (const spouse of spousesOf(id)) next.add(spouse);
+  }
+  return next;
+}
+
+function visiblePeople() {
+  const allIds = state.tree.people.map((p) => p.id);
+  if (state.scope === "all") return new Set(allIds);
+  if (state.scope === "ancestors") {
+    const core = new Set(["vincenzo-barrile", "maria-salvaggio"]);
+    descendantsOf(["vincenzo-barrile", "maria-salvaggio"]).forEach((id) => core.add(id));
+    ancestorsOf(["vincenzo-barrile", "maria-salvaggio"], state.ancestorDepth).forEach((id) => core.add(id));
+    return addSpouses(core);
+  }
+  const choice = FAMILY_CHOICES.find((item) => item.id === state.scope);
+  if (choice && choice.root) {
+    return addSpouses(descendantsOf([choice.root]));
+  }
+  return addSpouses(descendantsOf(["vincenzo-barrile", "maria-salvaggio"]));
+}
+
+function householdKey(memberIds) {
+  return memberIds.slice().sort().join("|");
+}
+
+function buildHouseholds(visible) {
+  const byId = peopleById();
+  const claimed = new Set();
+  const households = [];
+  const householdByPerson = new Map();
+  const people = [...visible].map((id) => byId.get(id)).filter(Boolean)
+    .sort((a, b) => (a.generation - b.generation) || (a.order - b.order) || a.name.localeCompare(b.name));
+
+  for (const person of people) {
+    if (claimed.has(person.id)) continue;
+    const spouse = preferredSpouse(person.id, visible);
+    const mutual = spouse && preferredSpouse(spouse.id, visible)?.id === person.id;
+    const members = [person];
+    claimed.add(person.id);
+    if (mutual && spouse && !claimed.has(spouse.id)) {
+      members.push(spouse);
+      claimed.add(spouse.id);
+    }
+    const extras = spousesOf(person.id)
+      .map((id) => byId.get(id))
+      .filter((other) => other && visible.has(other.id) && !claimed.has(other.id));
+    for (const extra of extras) {
+      members.push(extra);
+      claimed.add(extra.id);
+    }
+    if (spouse && !mutual) {
+      const otherExtras = spousesOf(spouse.id)
+        .map((id) => byId.get(id))
+        .filter((other) => other && visible.has(other.id) && !claimed.has(other.id) && other.id !== person.id);
+      for (const extra of otherExtras) {
+        members.push(extra);
+        claimed.add(extra.id);
+      }
+    }
+    members.sort((a, b) => (a.order || 0) - (b.order || 0));
+    const blood = members.find((member) => birthParentsOf(member.id).some((id) => visible.has(id))) || members[0];
+    const household = {
+      id: householdKey(members.map((m) => m.id)),
+      members,
+      primary: blood,
+      children: [],
+      extraParentIds: [],
+    };
+    households.push(household);
+    for (const member of members) householdByPerson.set(member.id, household);
+  }
+
+  for (const household of households) {
+    const childIds = new Set();
+    for (const member of household.members) {
+      for (const childId of birthChildrenOf(member.id)) {
+        if (visible.has(childId)) childIds.add(childId);
+      }
+    }
+    const childHouseholds = [];
+    const seen = new Set();
+    for (const childId of childIds) {
+      const childHousehold = householdByPerson.get(childId);
+      if (!childHousehold || seen.has(childHousehold.id) || childHousehold === household) continue;
+      const parentHouseholds = birthParentsOf(childHousehold.primary.id)
+        .map((id) => householdByPerson.get(id))
+        .filter(Boolean);
+      const primaryParent = parentHouseholds.sort((a, b) => a.primary.order - b.primary.order)[0];
+      if (primaryParent && primaryParent !== household) {
+        household.extraParentIds.push(childHousehold.id);
+        continue;
+      }
+      seen.add(childHousehold.id);
+      childHouseholds.push(childHousehold);
+    }
+    childHouseholds.sort((a, b) => (a.primary.order - b.primary.order) || a.primary.name.localeCompare(b.primary.name));
+    household.children = childHouseholds;
+  }
+
+  const childIds = new Set(households.flatMap((h) => h.children.map((c) => c.id)));
+  const roots = households.filter((h) => !childIds.has(h.id));
+  roots.sort((a, b) => (a.primary.generation - b.primary.generation) || (a.primary.order - b.primary.order));
+  return { households, roots, householdByPerson };
+}
+
+function unitWidth(household) {
+  const count = household.members.length;
+  return count * CARD_W + Math.max(0, count - 1) * (COUPLE_GAP + JOIN_W);
+}
+
+function isCollapsed(household) {
+  return state.collapsed.has(household.id) && household.children.length > 0;
+}
+
+function measure(household) {
+  const self = unitWidth(household);
+  if (isCollapsed(household) || !household.children.length) return self;
+  const kids = household.children.reduce((sum, child, index) => sum + measure(child) + (index ? UNIT_GAP : 0), 0);
+  return Math.max(self, kids);
+}
+
+function place(household, left, top, placed) {
+  const width = measure(household);
+  const self = unitWidth(household);
+  const x = left + (width - self) / 2;
+  placed.push({ household, x, y: top, w: self, h: CARD_H });
+  if (isCollapsed(household) || !household.children.length) return;
+  let childLeft = left;
+  const childTop = top + CARD_H + LEVEL_GAP;
+  for (const child of household.children) {
+    const childWidth = measure(child);
+    place(child, childLeft, childTop, placed);
+    childLeft += childWidth + UNIT_GAP;
+  }
+}
+
+function layoutTree() {
+  const visible = visiblePeople();
+  const built = buildHouseholds(visible);
+  if (!state.defaultCollapsedReady) {
+    applyDefaultCollapse(built.roots);
+    state.defaultCollapsedReady = true;
+  }
+  const placed = [];
+  let left = PAD;
+  let maxBottom = PAD;
+  for (const root of built.roots) {
+    const width = measure(root);
+    place(root, left, PAD, placed);
+    left += width + UNIT_GAP * 1.4;
+    maxBottom = Math.max(maxBottom, ...placed.map((item) => item.y + item.h));
+  }
+  const accounted = new Set();
+  const markHousehold = (household) => {
+    for (const member of household.members) accounted.add(member.id);
+    for (const child of household.children) markHousehold(child);
+  };
+  for (const root of built.roots) markHousehold(root);
+  const leftovers = [...visible].filter((id) => !accounted.has(id)).map((id) => peopleById().get(id)).filter(Boolean);
+  const width = Math.max(720, left + PAD);
+  const height = Math.max(360, maxBottom + PAD + 24);
+  return { ...built, placed, leftovers, width, height, visible };
+}
+
+function applyDefaultCollapse(roots) {
+  const walk = (household, depth) => {
+    if (depth >= 2 && household.children.length) state.collapsed.add(household.id);
+    for (const child of household.children) walk(child, depth + 1);
+  };
+  for (const root of roots) walk(root, 0);
+}
+
+function cardSubtitle(person) {
+  if (person.living) return person.rel || "Family member";
+  return years(person) || person.rel || "Family member";
 }
 
 function renderTree() {
+  if (!state.tree) return;
   const canvas = $("tree-canvas");
-  const branch = $("branch-filter").value;
-  const gen = $("generation-filter").value;
-  const q = $("tree-search").value.trim().toLowerCase();
-  let cards = buildCards();
-  if (branch !== "all") cards = cards.filter((c) => c.branch === branch || (c.spouse && c.spouse.branch === branch));
-  if (gen !== "all") cards = cards.filter((c) => String(c.generation) === gen);
-  const layout = layoutCards(cards);
+  const layout = layoutTree();
+  state.layout = layout;
   canvas.style.width = layout.width + "px";
   canvas.style.height = layout.height + "px";
   canvas.innerHTML = "";
@@ -173,67 +372,112 @@ function renderTree() {
   svg.setAttribute("height", layout.height);
   canvas.appendChild(svg);
 
-  const cardByPerson = new Map();
-  for (const card of layout.placed) {
-    for (const id of card.memberIds) cardByPerson.set(id, card);
-  }
+  const placedByHousehold = new Map(layout.placed.map((item) => [item.household.id, item]));
 
-  for (const link of state.tree.links) {
-    const parentCard = cardByPerson.get(link.parent);
-    const childCard = cardByPerson.get(link.child);
-    if (!parentCard || !childCard || parentCard === childCard) continue;
-    const x1 = parentCard.x + parentCard.w / 2;
-    const y1 = parentCard.y + parentCard.h;
-    const x2 = childCard.x + childCard.w / 2;
-    const y2 = childCard.y;
+  const drawLink = (from, to, dashed) => {
+    const x1 = from.x + from.w / 2;
+    const y1 = from.y + from.h;
+    const x2 = to.x + to.w / 2;
+    const y2 = to.y;
     const mid = (y1 + y2) / 2;
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", `M ${x1} ${y1} V ${mid} H ${x2} V ${y2}`);
     path.setAttribute("fill", "none");
-    path.setAttribute("stroke", link.likely || link.kind === "step" ? "#b7a48c" : "#8d7b68");
-    path.setAttribute("stroke-width", "1.2");
-    if (link.likely || link.kind === "step") path.setAttribute("stroke-dasharray", "4 3");
+    path.setAttribute("stroke", dashed ? "#8a7560" : "#5c4a3a");
+    path.setAttribute("stroke-width", "2.4");
+    if (dashed) path.setAttribute("stroke-dasharray", "6 4");
     svg.appendChild(path);
-  }
+  };
 
-  for (const genValue of layout.gens) {
-    const row = layout.placed.find((c) => c.generation === genValue);
-    if (!row) continue;
-    const label = document.createElement("div");
-    label.className = "gen-label";
-    label.style.top = row.y + "px";
-    label.style.height = row.h + "px";
-    label.textContent = GEN_LABELS[String(genValue)] || `Generation ${genValue}`;
-    canvas.appendChild(label);
-  }
-
-  for (const card of layout.placed) {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.dataset.person = card.person.id;
-    btn.dataset.members = card.memberIds.join(" ");
-    btn.className = `card ${card.branch}${card.person.living ? " living" : ""}`;
-    btn.style.left = card.x + "px";
-    btn.style.top = card.y + "px";
-    const star = card.person.likely || (card.spouse && card.spouse.likely) ? " *" : "";
-    const spouseText = card.spouse ? ` & ${card.spouse.name}` : "";
-    const dateText = years(card.person);
-    btn.innerHTML = `<strong>${escapeHtml(card.person.name)}${escapeHtml(spouseText)}${star}</strong><span>${escapeHtml(dateText || card.person.rel || "")}</span>`;
-    const hay = card.memberIds.map((id) => {
-      const p = peopleById().get(id);
-      return [p.name, ...(p.aliases || [])].join(" ");
-    }).join(" ").toLowerCase();
-    if (q) {
-      if (hay.includes(q)) btn.classList.add("match");
-      else btn.classList.add("dim");
+  for (const item of layout.placed) {
+    if (isCollapsed(item.household)) continue;
+    for (const child of item.household.children) {
+      const childPlaced = placedByHousehold.get(child.id);
+      if (childPlaced) drawLink(item, childPlaced, false);
     }
-    btn.addEventListener("click", (event) => {
-      event.stopPropagation();
-      openPerson(card.person.id);
-    });
-    canvas.appendChild(btn);
+    for (const extraId of item.household.extraParentIds) {
+      const childPlaced = placedByHousehold.get(extraId);
+      if (childPlaced) drawLink(item, childPlaced, true);
+    }
   }
+
+  for (const item of layout.placed) {
+    const couple = document.createElement("div");
+    couple.className = "couple";
+    couple.style.left = item.x + "px";
+    couple.style.top = item.y + "px";
+    item.household.members.forEach((person, index) => {
+      if (index) {
+        const join = document.createElement("div");
+        join.className = "couple-join";
+        join.textContent = "&";
+        couple.appendChild(join);
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `person-card ${person.living ? "living" : "deceased"}`;
+      btn.dataset.person = person.id;
+      if (state.highlightId === person.id) btn.classList.add("highlight");
+      const star = person.likely ? " *" : "";
+      btn.innerHTML = `<strong>${escapeHtml(person.name)}${star}</strong><span>${escapeHtml(cardSubtitle(person))}</span>`;
+      btn.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openPerson(person.id);
+      });
+      couple.appendChild(btn);
+    });
+    canvas.appendChild(couple);
+
+    if (item.household.children.length) {
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "branch-toggle";
+      const collapsed = isCollapsed(item.household);
+      toggle.textContent = collapsed ? `Show family (${countPeople(item.household)})` : "Hide family";
+      toggle.style.left = item.x + item.w / 2 - 78 + "px";
+      toggle.style.top = item.y + CARD_H + 10 + "px";
+      toggle.addEventListener("click", (event) => {
+        event.stopPropagation();
+        if (collapsed) state.collapsed.delete(item.household.id);
+        else state.collapsed.add(item.household.id);
+        renderTree();
+      });
+      canvas.appendChild(toggle);
+    }
+  }
+
+  const other = $("other-people");
+  if (layout.leftovers.length) {
+    other.hidden = false;
+    $("other-people-list").innerHTML = layout.leftovers.map((person) => `
+      <button type="button" class="btn" data-person="${person.id}">${escapeHtml(person.name)}</button>
+    `).join("");
+    $("other-people-list").querySelectorAll("[data-person]").forEach((btn) => {
+      btn.addEventListener("click", () => openPerson(btn.dataset.person));
+    });
+  } else {
+    other.hidden = true;
+    $("other-people-list").innerHTML = "";
+  }
+
+  $("view-label").textContent = viewLabel();
   applyTransform();
+}
+
+function countPeople(household) {
+  let count = 0;
+  const walk = (node) => {
+    count += node.members.length;
+    node.children.forEach(walk);
+  };
+  household.children.forEach(walk);
+  return count;
+}
+
+function viewLabel() {
+  const choice = FAMILY_CHOICES.find((item) => item.id === state.scope);
+  if (state.scope === "ancestors") return "Showing earlier family and Vincenzo and Maria's family";
+  return `Showing ${choice ? choice.label : "the family"}`;
 }
 
 function applyTransform() {
@@ -247,60 +491,85 @@ function fitTree() {
   const sh = stage.clientHeight;
   const cw = canvas.offsetWidth || 1;
   const ch = canvas.offsetHeight || 1;
-  state.scale = Math.min(1, Math.max(0.18, Math.min((sw - 16) / cw, (sh - 16) / ch)));
-  state.x = 8;
-  state.y = 8;
+  state.scale = Math.min(1.15, Math.max(0.22, Math.min((sw - 20) / cw, (sh - 20) / ch)));
+  state.x = Math.max(8, (sw - cw * state.scale) / 2);
+  state.y = 10;
   applyTransform();
 }
 
-function focusPerson(id, scale = 0.92) {
-  const canvas = $("tree-canvas");
+function focusPerson(id, scale = 1, centerCouple = false) {
+  const layout = state.layout;
+  if (!layout) return;
+  const item = layout.placed.find((placed) => placed.household.members.some((person) => person.id === id));
+  if (!item) {
+    fitTree();
+    return;
+  }
   const stage = $("tree-stage");
-  const cards = [...canvas.querySelectorAll(".card")];
-  const match = cards.find((card) => (card.dataset.members || "").split(" ").includes(id));
-  const target = match || cards.find((card) => card.classList.contains("match"));
-  if (!target) {
-    fitTree();
-    return;
-  }
+  const memberIndex = Math.max(0, item.household.members.findIndex((person) => person.id === id));
+  const cardLeft = item.x + memberIndex * (CARD_W + COUPLE_GAP + JOIN_W);
+  const focusX = centerCouple ? item.x + item.w / 2 : cardLeft + CARD_W / 2;
   state.scale = scale;
-  const left = parseFloat(target.style.left) || 0;
-  const top = parseFloat(target.style.top) || 0;
-  state.x = stage.clientWidth / 2 - (left + 84) * state.scale;
-  state.y = stage.clientHeight / 2 - (top + 39) * state.scale;
+  state.x = stage.clientWidth / 2 - focusX * state.scale;
+  state.y = stage.clientHeight / 2 - (item.y + CARD_H / 2) * state.scale;
   applyTransform();
 }
 
-function readableTree() {
-  const gen = $("generation-filter").value;
-  const branch = $("branch-filter").value;
-  const q = $("tree-search").value.trim();
-  if (q) {
-    const person = state.tree.people.find((p) => [p.name, ...(p.aliases || [])].join(" ").toLowerCase().includes(q.toLowerCase()));
-    if (person) {
-      focusPerson(person.id, 1);
-      return;
-    }
-  }
-  if (gen !== "all" || branch !== "all") {
-    fitTree();
-    if (state.scale < 0.7) {
-      state.scale = 0.85;
-      state.x = 12;
-      state.y = 12;
-      applyTransform();
-    }
+function readableStart() {
+  const startId = state.tree.people.some((person) => person.id === "vincenzo-barrile")
+    ? "vincenzo-barrile"
+    : (state.layout && state.layout.placed[0] && state.layout.placed[0].household.primary.id);
+  if (startId) {
+    const phone = window.innerWidth < 760;
+    focusPerson(startId, phone ? 0.76 : 1, true);
+    state.y = 18;
+    applyTransform();
     return;
   }
-  focusPerson("vincenzo-barrile", window.innerWidth < 720 ? 0.78 : 0.95);
+  fitTree();
 }
 
-function escapeHtml(value) {
-  return String(value || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+function expandPathTo(id) {
+  const layout = layoutTree();
+  const household = layout.householdByPerson.get(id);
+  if (!household) return;
+  const parentOf = new Map();
+  for (const item of layout.households) {
+    for (const child of item.children) parentOf.set(child.id, item);
+  }
+  let current = household;
+  while (current) {
+    state.collapsed.delete(current.id);
+    current = parentOf.get(current.id);
+  }
+}
+
+function ensurePersonVisible(id) {
+  const visible = visiblePeople();
+  if (visible.has(id)) return;
+  const home = addSpouses(descendantsOf(["vincenzo-barrile", "maria-salvaggio"]));
+  if (home.has(id)) {
+    state.scope = "home";
+    return;
+  }
+  const ancestors = addSpouses(ancestorsOf(["vincenzo-barrile", "maria-salvaggio"]));
+  if (ancestors.has(id) || birthParentsOf(id).some((parent) => ancestors.has(parent) || home.has(parent))) {
+    state.scope = "ancestors";
+    state.ancestorDepth = Infinity;
+    return;
+  }
+  state.scope = "all";
+}
+
+function goToPerson(id) {
+  ensurePersonVisible(id);
+  state.defaultCollapsedReady = true;
+  expandPathTo(id);
+  state.highlightId = id;
+  renderTree();
+  focusPerson(id, window.innerWidth < 760 ? 0.95 : 1.05);
+  $("search-results").hidden = true;
+  $("family-search").value = peopleById().get(id)?.name || "";
 }
 
 function chip(id) {
@@ -309,12 +578,29 @@ function chip(id) {
   return `<button type="button" data-person="${person.id}">${escapeHtml(person.name)}</button>`;
 }
 
+function openModal(id) {
+  $(id).hidden = false;
+  $("modal-backdrop").hidden = false;
+}
+
+function closeModal(id) {
+  $(id).hidden = true;
+  if ([...document.querySelectorAll(".modal")].every((modal) => modal.hidden)) {
+    $("modal-backdrop").hidden = true;
+  }
+}
+
+function closeAllModals() {
+  document.querySelectorAll(".modal").forEach((modal) => { modal.hidden = true; });
+  $("modal-backdrop").hidden = true;
+}
+
 function openPerson(id) {
   const person = peopleById().get(id);
   if (!person) return;
   const parents = parentsOf(id);
   const spouses = spousesOf(id);
-  const children = [...new Set(childrenOf(id))];
+  const children = childrenOf(id);
   const siblings = siblingsOf(id);
   const details = [];
   if (!person.living) {
@@ -324,9 +610,9 @@ function openPerson(id) {
   } else {
     details.push(`<p>Living — name and relationship only.</p>`);
   }
-  $("drawer-body").innerHTML = `
+  $("person-body").innerHTML = `
     <p class="eyebrow">${person.living ? "Living" : "Deceased"}${person.likely ? " · likely" : ""}</p>
-    <h2>${escapeHtml(person.name)}</h2>
+    <h2 id="person-name">${escapeHtml(person.name)}</h2>
     <p>${escapeHtml(person.rel || "Family member")}</p>
     ${details.join("")}
     <h3>Parents</h3>
@@ -335,107 +621,156 @@ function openPerson(id) {
     <div class="kin">${spouses.map(chip).join("") || "<span>None listed</span>"}</div>
     <h3>Children</h3>
     <div class="kin">${children.map(chip).join("") || "<span>None listed</span>"}</div>
-    <h3>Siblings</h3>
+    <h3>Brothers and sisters</h3>
     <div class="kin">${siblings.map(chip).join("") || "<span>None listed</span>"}</div>
+    <div class="person-actions">
+      <button type="button" class="btn btn-add" data-add="child">+ Add Child</button>
+      <button type="button" class="btn btn-add" data-add="spouse">+ Add Spouse</button>
+      <button type="button" class="btn btn-add" data-add="parent">+ Add Parent</button>
+      <button type="button" class="btn" data-correct="${person.id}">Suggest a Correction</button>
+    </div>
   `;
-  $("drawer").hidden = false;
-  $("drawer-backdrop").hidden = false;
-  $("drawer-body").querySelectorAll("[data-person]").forEach((btn) => {
-    btn.addEventListener("click", () => openPerson(btn.dataset.person));
+  openModal("person-modal");
+  $("person-body").querySelectorAll("[data-person]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      goToPerson(btn.dataset.person);
+      openPerson(btn.dataset.person);
+    });
   });
+  $("person-body").querySelectorAll("[data-add]").forEach((btn) => {
+    btn.addEventListener("click", () => openAddForm({ connectedId: person.id, relationship: btn.dataset.add }));
+  });
+  $("person-body").querySelector("[data-correct]").addEventListener("click", () => openCorrectForm(person.id));
 }
 
-function closeDrawer() {
-  $("drawer").hidden = true;
-  $("drawer-backdrop").hidden = true;
-}
-
-function fillSelects() {
-  const branchOptions = Object.entries(BRANCH_LABELS).map(([value, label]) => `<option value="${value}">${label}</option>`).join("");
-  $("branch-filter").innerHTML = branchOptions;
-  $("dir-branch").innerHTML = branchOptions;
-  const gens = [...new Set(state.tree.people.map((p) => p.generation))].sort((a, b) => a - b);
-  $("generation-filter").innerHTML = `<option value="all">All generations</option>` + gens.map((g) => `<option value="${g}">${GEN_LABELS[String(g)] || g}</option>`).join("");
-  const options = state.tree.people
-    .slice()
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`)
-    .join("");
-  $("connected-id").innerHTML = options;
-  $("connected-id").value = "tim";
-  $("edit-person").innerHTML = options;
-  $("admin-person-select").innerHTML = options;
-  $("new-connected").innerHTML = `<option value="">Choose a person</option>` + options;
-}
-
-function renderDirectory() {
-  const q = $("dir-search").value.trim().toLowerCase();
-  const branch = $("dir-branch").value;
-  const groups = new Map();
-  for (const person of state.tree.people) {
-    if (branch !== "all" && person.branch !== branch) continue;
-    const hay = [person.name, person.rel, ...(person.aliases || [])].join(" ").toLowerCase();
-    if (q && !hay.includes(q)) continue;
-    if (!groups.has(person.branch)) groups.set(person.branch, []);
-    groups.get(person.branch).push(person);
+function fillSearchResults(container, query, onPick) {
+  const matches = searchPeople(query);
+  if (!query.trim() || !matches.length) {
+    container.hidden = true;
+    container.innerHTML = matches.length ? "" : (query.trim() ? "<p style='padding:12px'>No matching names.</p>" : "");
+    if (query.trim() && !matches.length) container.hidden = false;
+    return;
   }
-  $("directory").innerHTML = [...groups.entries()].map(([branchId, people]) => `
-    <section class="branch-block">
-      <h2>${escapeHtml(BRANCH_LABELS[branchId] || branchId)}</h2>
-      <div class="person-list">
-        ${people.map((p) => `
-          <button class="person-chip" data-person="${p.id}">
-            <strong>${escapeHtml(p.name)}${p.likely ? " *" : ""}</strong>
-            <small>${escapeHtml(p.rel || "")}${p.living ? "" : years(p) ? " · " + escapeHtml(years(p)) : ""}</small>
-          </button>
-        `).join("")}
-      </div>
-    </section>
-  `).join("") || "<p>No matching people.</p>";
-  $("directory").querySelectorAll("[data-person]").forEach((btn) => {
-    btn.addEventListener("click", () => openPerson(btn.dataset.person));
+  container.hidden = false;
+  container.innerHTML = matches.map((person) => `
+    <button type="button" data-person="${person.id}">
+      <strong>${escapeHtml(person.name)}</strong>
+      <small>${escapeHtml(person.rel || "Family member")}</small>
+    </button>
+  `).join("");
+  container.querySelectorAll("[data-person]").forEach((btn) => {
+    btn.addEventListener("click", () => onPick(btn.dataset.person));
   });
+}
+
+function relationshipPhrase(relationship, name) {
+  if (relationship === "child") return `Adding a child of ${name}`;
+  if (relationship === "spouse") return `Adding a spouse of ${name}`;
+  if (relationship === "parent") return `Adding a parent of ${name}`;
+  return `Connected to ${name}`;
+}
+
+function openAddForm({ connectedId = "", relationship = "child" } = {}) {
+  closeModal("person-modal");
+  $("add-form").reset();
+  $("add-status").textContent = "";
+  $("add-status").className = "status";
+  $("connected-id").value = connectedId;
+  $("relative-search").value = "";
+  $("relative-results").hidden = true;
+  const person = peopleById().get(connectedId);
+  if (person) {
+    $("connected-summary").hidden = false;
+    $("relative-picker").hidden = true;
+    $("connected-text").textContent = relationshipPhrase(relationship, person.name);
+  } else {
+    $("connected-summary").hidden = true;
+    $("relative-picker").hidden = false;
+    $("connected-text").textContent = "";
+  }
+  const radio = document.querySelector(`#add-form input[name="relationship"][value="${relationship}"]`);
+  if (radio) radio.checked = true;
+  syncLivingFields();
+  openModal("add-modal");
+}
+
+function openCorrectForm(id) {
+  const person = peopleById().get(id);
+  if (!person) return;
+  closeModal("person-modal");
+  $("correct-form").reset();
+  $("correct-status").textContent = "";
+  $("correct-person-id").value = person.id;
+  $("correct-intro").textContent = `Tell Tim what should be corrected for ${person.name}.`;
+  $("correct-name").value = person.name;
+  $("correct-rel").value = person.rel || "";
+  const livingValue = person.living ? "living" : "deceased";
+  const radio = document.querySelector(`#correct-form input[name="correctLiving"][value="${livingValue}"]`);
+  if (radio) radio.checked = true;
+  $("correct-birth").value = person.living ? "" : (person.birth || "");
+  $("correct-death").value = person.living ? "" : (person.death || "");
+  syncCorrectFields();
+  openModal("correct-modal");
+}
+
+function livingSelected(form, name = "living") {
+  return form.querySelector(`input[name="${name}"]:checked`)?.value === "living";
+}
+
+function syncLivingFields() {
+  $("deceased-fields").hidden = livingSelected($("add-form"));
+}
+
+function syncCorrectFields() {
+  $("correct-deceased-fields").hidden = livingSelected($("correct-form"), "correctLiving");
+}
+
+function senderName(value) {
+  return String(value || "").trim() || "A family member";
 }
 
 function renderNotes() {
   const notes = state.notes;
-  $("notes").innerHTML = `
+  $("notes-body").innerHTML = `
     <article><p>${escapeHtml(notes.intro)}</p></article>
     ${notes.sections.map((section) => `
       <article>
-        <h2>${escapeHtml(section.title)}</h2>
+        <h3>${escapeHtml(section.title)}</h3>
         ${section.body.map((p) => `<p>${escapeHtml(p)}</p>`).join("")}
       </article>
     `).join("")}
     <article>
-      <h2>Sources</h2>
-      <ul class="source-list">
+      <h3>Sources</h3>
+      <ul>
         ${notes.sources.map((s) => `<li><a href="${escapeHtml(s.href)}" target="_blank" rel="noopener">${escapeHtml(s.title)}</a></li>`).join("")}
       </ul>
     </article>
   `;
 }
 
-function setView(view) {
-  state.view = view;
-  document.querySelectorAll(".view").forEach((el) => el.classList.toggle("active", el.id === "view-" + view));
-  document.querySelectorAll(".tabs button").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === view));
-  if (view === "tree") renderTree();
-  if (view === "directory") renderDirectory();
-  if (view === "notes") renderNotes();
-  if (view === "admin") refreshAdmin();
-}
-
-function livingSelected(form) {
-  return form.querySelector('input[name="living"]:checked').value === "living";
-}
-
-function syncSuggestFields() {
-  const form = $("suggest-form");
-  const type = $("suggest-type").value;
-  $("add-fields").hidden = type !== "add";
-  $("edit-fields").hidden = type !== "edit";
-  $("deceased-fields").hidden = livingSelected(form);
+function renderFamilyChoices() {
+  $("family-choices").innerHTML = FAMILY_CHOICES.map((choice) => `
+    <button type="button" class="btn" data-scope="${choice.id}">${escapeHtml(choice.label)}</button>
+  `).join("") + `<button type="button" class="btn" data-expand-all="1">Open every family branch</button>`;
+  $("family-choices").querySelectorAll("[data-scope]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.scope = btn.dataset.scope;
+      if (state.scope === "ancestors") state.ancestorDepth = Infinity;
+      state.collapsed = new Set();
+      state.defaultCollapsedReady = false;
+      state.highlightId = "";
+      closeModal("family-modal");
+      renderTree();
+      readableStart();
+    });
+  });
+  $("family-choices").querySelector("[data-expand-all]").addEventListener("click", () => {
+    state.collapsed = new Set();
+    state.defaultCollapsedReady = true;
+    closeModal("family-modal");
+    renderTree();
+    fitTree();
+  });
 }
 
 async function refreshAdmin() {
@@ -444,48 +779,69 @@ async function refreshAdmin() {
   $("admin-login").hidden = session.authenticated;
   $("admin-app").hidden = !session.authenticated;
   if (!session.configured) {
-    $("admin-login-status").textContent = "Admin is locked until the admin passcode is set.";
+    $("admin-login-status").textContent = "Admin is locked until the passcode is set.";
     $("admin-login-status").className = "status err";
   }
   if (!session.authenticated) return;
   const pending = await api("/api/admin/submissions?status=pending");
-  $("pending-list").innerHTML = pending.submissions.map(renderSubmission).join("") || "<p>No pending submissions.</p>";
+  $("pending-list").innerHTML = pending.submissions.map(renderSubmission).join("") || "<p>Nothing is waiting for approval.</p>";
   $("pending-list").querySelectorAll("[data-approve]").forEach((btn) => btn.addEventListener("click", () => review(btn.dataset.approve, "approve")));
-  $("pending-list").querySelectorAll("[data-edit]").forEach((btn) => btn.addEventListener("click", () => review(btn.dataset.edit, "edit")));
+  $("pending-list").querySelectorAll("[data-edit]").forEach((btn) => btn.addEventListener("click", () => startEdit(btn.dataset.edit)));
   $("pending-list").querySelectorAll("[data-reject]").forEach((btn) => btn.addEventListener("click", () => review(btn.dataset.reject, "reject")));
+  $("pending-list").querySelectorAll("[data-save-edit]").forEach((btn) => btn.addEventListener("click", () => review(btn.dataset.saveEdit, "edit")));
   const history = await api("/api/admin/history");
   $("history-list").innerHTML = history.history.map((item) => `
-    <div class="review-card"><strong>${escapeHtml(item.action)}</strong><p>${escapeHtml(item.summary)}</p><small>${escapeHtml(item.created_at)}</small></div>
-  `).join("") || "<p>No history yet.</p>";
-  fillAdminPerson();
+    <div class="review-card"><strong>${escapeHtml(plainHistory(item.action))}</strong><p>${escapeHtml(item.summary)}</p></div>
+  `).join("") || "<p>No changes yet.</p>";
+}
+
+function plainHistory(action) {
+  if (action === "approved") return "Approved";
+  if (action === "rejected") return "Not added";
+  if (action === "admin-add") return "Added";
+  if (action === "admin-edit") return "Changed";
+  if (action === "admin-remove") return "Removed";
+  return "Updated";
 }
 
 function renderSubmission(sub) {
   const p = sub.payload;
   const target = p.connectedId || p.personId;
   const targetPerson = peopleById().get(target);
+  const kind = sub.type === "add" ? "Add" : "Correction";
   return `
-    <article class="review-card">
-      <strong>${sub.type === "add" ? "Add" : "Edit"} · ${escapeHtml(p.fullName)}</strong>
-      <p>Submitted by ${escapeHtml(sub.submittedBy)} · ${escapeHtml(sub.createdAt)}</p>
+    <article class="review-card" data-sub="${sub.id}">
+      <strong>${kind}: ${escapeHtml(p.fullName)}</strong>
+      <p>From ${escapeHtml(sub.submittedBy)}</p>
       <p>${escapeHtml(p.relationship || p.relationshipLabel || "")} ${targetPerson ? "· " + escapeHtml(targetPerson.name) : ""}</p>
-      <p>${p.living ? "Living — name and relationship only" : escapeHtml([p.birthYear, p.deathYear, p.sourceNote].filter(Boolean).join(" · "))}</p>
+      <p>${p.living ? "Living — name and relationship only" : escapeHtml([p.birthYear, p.deathYear].filter(Boolean).join(" · "))}</p>
       <p>${escapeHtml(sub.note || "")}</p>
+      <div class="edit-box" hidden>
+        <label>Corrected name <input data-edit-name="${sub.id}" value="${escapeHtml(p.fullName)}" /></label>
+      </div>
       <div class="row-actions">
-        <button type="button" data-approve="${sub.id}">Approve</button>
-        <button type="button" data-edit="${sub.id}">Edit & approve</button>
-        <button type="button" data-reject="${sub.id}">Reject</button>
+        <button type="button" class="btn btn-add" data-approve="${sub.id}">Approve</button>
+        <button type="button" class="btn" data-edit="${sub.id}">Make a change</button>
+        <button type="button" class="btn btn-add" data-save-edit="${sub.id}" hidden>Save and approve</button>
+        <button type="button" class="btn" data-reject="${sub.id}">Do not add</button>
       </div>
     </article>
   `;
 }
 
+function startEdit(id) {
+  const card = document.querySelector(`[data-sub="${id}"]`);
+  if (!card) return;
+  card.querySelector(".edit-box").hidden = false;
+  card.querySelector("[data-save-edit]").hidden = false;
+}
+
 async function review(id, action) {
   if (action === "reject") {
-    const reviewNote = prompt("Optional note for this rejection:") || "";
-    await api(`/api/admin/submissions/${id}/reject`, { method: "POST", body: JSON.stringify({ reviewNote }) });
+    await api(`/api/admin/submissions/${id}/reject`, { method: "POST", body: JSON.stringify({ reviewNote: "" }) });
   } else if (action === "edit") {
-    const fullName = prompt("Corrected full name:");
+    const input = document.querySelector(`[data-edit-name="${id}"]`);
+    const fullName = input ? input.value.trim() : "";
     if (!fullName) return;
     await api(`/api/admin/submissions/${id}/approve`, { method: "POST", body: JSON.stringify({ payload: { fullName } }) });
   } else {
@@ -495,35 +851,56 @@ async function review(id, action) {
   await refreshAdmin();
 }
 
-function fillAdminPerson() {
-  const person = peopleById().get($("admin-person-select").value);
+function fillAdminPerson(id) {
+  const person = peopleById().get(id);
   if (!person) return;
+  $("admin-person-select").value = person.id;
+  $("admin-person-search").value = person.name;
   $("admin-name").value = person.name;
   $("admin-rel").value = person.rel || "";
   $("admin-living").checked = person.living;
   $("admin-detail-fields").hidden = person.living;
-  $("admin-birth").value = person.birth || "";
-  $("admin-death").value = person.death || "";
-  $("admin-notes").value = person.notes || "";
+  $("admin-birth").value = person.living ? "" : (person.birth || "");
+  $("admin-death").value = person.living ? "" : (person.death || "");
+  $("admin-notes").value = person.living ? "" : (person.notes || "");
 }
 
 async function reloadTree() {
   state.tree = await api("/api/tree");
-  fillSelects();
   renderTree();
-  renderDirectory();
 }
 
 function bindTreeGestures() {
   const stage = $("tree-stage");
   stage.addEventListener("pointerdown", (event) => {
-    if (event.target.closest(".card")) return;
-    state.dragging = true;
-    state.lastX = event.clientX;
-    state.lastY = event.clientY;
+    if (event.target.closest(".person-card, .branch-toggle")) return;
+    state.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (state.pointers.size === 1) {
+      state.dragging = true;
+      state.lastX = event.clientX;
+      state.lastY = event.clientY;
+    }
+    if (state.pointers.size === 2) {
+      const pts = [...state.pointers.values()];
+      state.pinchStart = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      state.pinchScale = state.scale;
+      state.dragging = false;
+    }
     stage.setPointerCapture(event.pointerId);
   });
   stage.addEventListener("pointermove", (event) => {
+    if (state.pointers.has(event.pointerId)) {
+      state.pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    }
+    if (state.pointers.size === 2) {
+      const pts = [...state.pointers.values()];
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      if (state.pinchStart) {
+        state.scale = Math.min(1.8, Math.max(0.22, state.pinchScale * (dist / state.pinchStart)));
+        applyTransform();
+      }
+      return;
+    }
     if (!state.dragging) return;
     state.x += event.clientX - state.lastX;
     state.y += event.clientY - state.lastY;
@@ -531,67 +908,184 @@ function bindTreeGestures() {
     state.lastY = event.clientY;
     applyTransform();
   });
-  stage.addEventListener("pointerup", () => { state.dragging = false; });
+  const endPointer = (event) => {
+    state.pointers.delete(event.pointerId);
+    if (state.pointers.size < 2) state.pinchStart = 0;
+    if (state.pointers.size === 0) state.dragging = false;
+  };
+  stage.addEventListener("pointerup", endPointer);
+  stage.addEventListener("pointercancel", endPointer);
   stage.addEventListener("wheel", (event) => {
     event.preventDefault();
-    const next = Math.min(1.8, Math.max(0.18, state.scale * (event.deltaY < 0 ? 1.08 : 0.92)));
-    state.scale = next;
+    state.scale = Math.min(1.8, Math.max(0.22, state.scale * (event.deltaY < 0 ? 1.08 : 0.92)));
     applyTransform();
   }, { passive: false });
+}
+
+function printCard(person) {
+  const star = person.likely ? " *" : "";
+  return `<div class="person-card ${person.living ? "living" : "deceased"}"><strong>${escapeHtml(person.name)}${star}</strong><span>${escapeHtml(cardSubtitle(person))}</span></div>`;
+}
+
+function printFamily(household) {
+  const couple = household.members.map(printCard).join('<div class="couple-join">&</div>');
+  const children = household.children.map(printFamily).join("");
+  return `<section class="print-family"><div class="print-couple">${couple}</div>${children ? `<div class="print-children">${children}</div>` : ""}</section>`;
+}
+
+function preparePrintView() {
+  if (!state.printBackup) {
+    state.printBackup = {
+      collapsed: new Set(state.collapsed),
+      scale: state.scale,
+      x: state.x,
+      y: state.y,
+      highlightId: state.highlightId,
+    };
+  }
+  state.collapsed = new Set();
+  state.defaultCollapsedReady = true;
+  renderTree();
+  const roots = state.layout ? state.layout.roots : [];
+  $("print-tree").hidden = false;
+  $("print-tree").innerHTML = roots.map(printFamily).join("") || "<p>No family members to print.</p>";
+}
+
+function restoreAfterPrint() {
+  if (!state.printBackup) return;
+  state.collapsed = new Set(state.printBackup.collapsed);
+  state.scale = state.printBackup.scale;
+  state.x = state.printBackup.x;
+  state.y = state.printBackup.y;
+  state.highlightId = state.printBackup.highlightId;
+  state.printBackup = null;
+  $("print-tree").hidden = true;
+  $("print-tree").innerHTML = "";
+  renderTree();
+}
+
+function printTree() {
+  preparePrintView();
+  window.print();
 }
 
 async function boot() {
   state.tree = await api("/api/tree");
   state.notes = await api("/api/notes");
-  fillSelects();
-  renderTree();
-  renderDirectory();
+  renderFamilyChoices();
   renderNotes();
-  readableTree();
+  renderTree();
+  readableStart();
   bindTreeGestures();
 
-  document.querySelectorAll(".tabs button").forEach((btn) => btn.addEventListener("click", () => setView(btn.dataset.view)));
-  $("tree-search").addEventListener("input", () => { renderTree(); readableTree(); });
-  $("branch-filter").addEventListener("change", () => { renderTree(); readableTree(); });
-  $("generation-filter").addEventListener("change", () => { renderTree(); readableTree(); });
-  $("dir-search").addEventListener("input", renderDirectory);
-  $("dir-branch").addEventListener("change", renderDirectory);
+  $("family-search").addEventListener("input", () => {
+    fillSearchResults($("search-results"), $("family-search").value, (id) => goToPerson(id));
+  });
+  $("add-someone").addEventListener("click", () => openAddForm());
+  $("print-btn").addEventListener("click", printTree);
+  $("show-family").addEventListener("click", () => openModal("family-modal"));
   $("zoom-in").addEventListener("click", () => { state.scale = Math.min(1.8, state.scale * 1.15); applyTransform(); });
-  $("zoom-out").addEventListener("click", () => { state.scale = Math.max(0.18, state.scale / 1.15); applyTransform(); });
+  $("zoom-out").addEventListener("click", () => { state.scale = Math.max(0.22, state.scale / 1.15); applyTransform(); });
   $("zoom-fit").addEventListener("click", fitTree);
-  $("drawer-close").addEventListener("click", closeDrawer);
-  $("drawer-backdrop").addEventListener("click", closeDrawer);
-
-  $("suggest-type").addEventListener("change", syncSuggestFields);
-  $("suggest-form").addEventListener("change", syncSuggestFields);
-  $("suggest-form").addEventListener("submit", async (event) => {
+  $("notes-btn").addEventListener("click", () => openModal("notes-modal"));
+  $("admin-btn").addEventListener("click", async () => {
+    openModal("admin-modal");
+    await refreshAdmin();
+  });
+  $("change-relative").addEventListener("click", () => {
+    $("connected-summary").hidden = true;
+    $("relative-picker").hidden = false;
+    $("connected-id").value = "";
+  });
+  $("relative-search").addEventListener("input", () => {
+    fillSearchResults($("relative-results"), $("relative-search").value, (id) => {
+      const person = peopleById().get(id);
+      $("connected-id").value = id;
+      $("relative-search").value = person.name;
+      $("relative-results").hidden = true;
+      $("connected-summary").hidden = false;
+      $("relative-picker").hidden = true;
+      const relationship = $("add-form").querySelector('input[name="relationship"]:checked')?.value || "child";
+      $("connected-text").textContent = relationshipPhrase(relationship, person.name);
+    });
+  });
+  $("add-form").addEventListener("change", syncLivingFields);
+  $("correct-form").addEventListener("change", syncCorrectFields);
+  $("add-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.target;
     const living = livingSelected(form);
-    const body = {
-      type: form.type.value,
-      connectedId: form.connectedId.value,
-      relationship: form.relationship.value,
-      personId: form.personId.value,
-      relationshipLabel: form.relationshipLabel.value,
-      fullName: form.fullName.value,
-      living,
-      birthYear: living ? "" : form.birthYear.value,
-      deathYear: living ? "" : form.deathYear.value,
-      sourceNote: living ? "" : form.sourceNote.value,
-      submittedBy: form.submittedBy.value,
-      note: form.note.value,
-    };
-    try {
-      const result = await api("/api/submissions", { method: "POST", body: JSON.stringify(body) });
-      $("suggest-status").textContent = result.message || "Submitted for Tim's review";
-      $("suggest-status").className = "status ok";
-      form.reset();
-      syncSuggestFields();
-    } catch (err) {
-      $("suggest-status").textContent = err.message;
-      $("suggest-status").className = "status err";
+    const connectedId = $("connected-id").value;
+    const relationship = form.querySelector('input[name="relationship"]:checked')?.value;
+    if (!connectedId) {
+      $("add-status").textContent = "Please choose the family member they are related to.";
+      $("add-status").className = "status err";
+      return;
     }
+    if (!relationship) {
+      $("add-status").textContent = "Please choose child, spouse, or parent.";
+      $("add-status").className = "status err";
+      return;
+    }
+    try {
+      await api("/api/submissions", {
+        method: "POST",
+        body: JSON.stringify({
+          type: "add",
+          connectedId,
+          relationship,
+          fullName: form.fullName.value,
+          living,
+          birthYear: living ? "" : form.birthYear.value,
+          deathYear: living ? "" : form.deathYear.value,
+          sourceNote: "",
+          submittedBy: senderName(form.submittedBy.value),
+          note: "",
+        }),
+      });
+      $("add-status").textContent = "Thank you! Tim will review this and add it to the tree.";
+      $("add-status").className = "status ok";
+      form.reset();
+      $("connected-id").value = connectedId;
+      syncLivingFields();
+    } catch (err) {
+      $("add-status").textContent = err.message;
+      $("add-status").className = "status err";
+    }
+  });
+  $("correct-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const living = livingSelected($("correct-form"), "correctLiving");
+    try {
+      await api("/api/submissions", {
+        method: "POST",
+        body: JSON.stringify({
+          type: "edit",
+          personId: $("correct-person-id").value,
+          fullName: $("correct-name").value,
+          relationshipLabel: $("correct-rel").value,
+          living,
+          birthYear: living ? "" : $("correct-birth").value,
+          deathYear: living ? "" : $("correct-death").value,
+          sourceNote: "",
+          submittedBy: senderName($("correct-your-name").value),
+          note: $("correct-note").value,
+        }),
+      });
+      $("correct-status").textContent = "Thank you! Tim will review this and add it to the tree.";
+      $("correct-status").className = "status ok";
+    } catch (err) {
+      $("correct-status").textContent = err.message;
+      $("correct-status").className = "status err";
+    }
+  });
+
+  document.querySelectorAll("[data-close]").forEach((btn) => {
+    btn.addEventListener("click", () => closeModal(btn.dataset.close));
+  });
+  $("modal-backdrop").addEventListener("click", closeAllModals);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeAllModals();
   });
 
   $("admin-login-btn").addEventListener("click", async () => {
@@ -604,6 +1098,9 @@ async function boot() {
       $("admin-login-status").textContent = err.message;
       $("admin-login-status").className = "status err";
     }
+  });
+  $("admin-passcode").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") $("admin-login-btn").click();
   });
   $("admin-logout").addEventListener("click", async () => {
     await api("/api/admin/logout", { method: "POST", body: "{}" });
@@ -619,14 +1116,21 @@ async function boot() {
     a.click();
     URL.revokeObjectURL(url);
   });
-  $("admin-person-select").addEventListener("change", fillAdminPerson);
+  $("admin-person-search").addEventListener("input", () => {
+    fillSearchResults($("admin-person-results"), $("admin-person-search").value, (id) => {
+      $("admin-person-results").hidden = true;
+      fillAdminPerson(id);
+    });
+  });
   $("admin-living").addEventListener("change", () => {
     $("admin-detail-fields").hidden = $("admin-living").checked;
   });
   $("admin-person-form").addEventListener("submit", async (event) => {
     event.preventDefault();
+    const id = $("admin-person-select").value;
+    if (!id) return;
     const living = $("admin-living").checked;
-    await api("/api/admin/people/" + $("admin-person-select").value, {
+    await api("/api/admin/people/" + id, {
       method: "PUT",
       body: JSON.stringify({
         name: $("admin-name").value,
@@ -638,13 +1142,22 @@ async function boot() {
       }),
     });
     await reloadTree();
-    fillAdminPerson();
+    fillAdminPerson(id);
   });
   $("admin-delete").addEventListener("click", async () => {
     const id = $("admin-person-select").value;
-    if (!confirm("Remove this person from the live tree?")) return;
+    if (!id || !confirm("Remove this person from the tree?")) return;
     await api("/api/admin/people/" + id, { method: "DELETE" });
+    $("admin-person-select").value = "";
     await reloadTree();
+  });
+  $("new-connected-search").addEventListener("input", () => {
+    fillSearchResults($("new-connected-results"), $("new-connected-search").value, (id) => {
+      const person = peopleById().get(id);
+      $("new-connected").value = id;
+      $("new-connected-search").value = person.name;
+      $("new-connected-results").hidden = true;
+    });
   });
   $("admin-add-form").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -660,6 +1173,12 @@ async function boot() {
     $("new-name").value = "";
     await reloadTree();
     await refreshAdmin();
+  });
+
+  window.addEventListener("beforeprint", preparePrintView);
+  window.addEventListener("afterprint", restoreAfterPrint);
+  window.addEventListener("resize", () => {
+    if (!state.printBackup) applyTransform();
   });
 }
 
