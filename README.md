@@ -4,6 +4,10 @@ Interactive family tree for the Barrile family of Pietraperzia, Sicily, Italy.
 
 Living people are shown by name and relationship only. Public suggestions stay in a pending review queue and do not change the live tree until they are approved.
 
+Anyone can download a print-ready 1-page 11×17 landscape poster from **11×17 Poster PDF** (`GET /api/poster.pdf`). The poster is built from the live tree, so newly approved family members appear on the next download. Add `?preview=1` to open the PDF in the browser.
+
+The 16 Pietraperzia church marriage and banns records (1787–1880) are in **Old Sicily Records (16)** and on the matching ancestor cards. Tap a record to enlarge it.
+
 ## Run
 
 ```bash
