@@ -623,6 +623,7 @@ function openPerson(id) {
     <div class="kin">${children.map(chip).join("") || "<span>None listed</span>"}</div>
     <h3>Brothers and sisters</h3>
     <div class="kin">${siblings.map(chip).join("") || "<span>None listed</span>"}</div>
+    ${personRecordsHtml(person.id)}
     <div class="person-actions">
       <button type="button" class="btn btn-add" data-add="child">+ Add Child</button>
       <button type="button" class="btn btn-add" data-add="spouse">+ Add Spouse</button>
@@ -641,6 +642,9 @@ function openPerson(id) {
     btn.addEventListener("click", () => openAddForm({ connectedId: person.id, relationship: btn.dataset.add }));
   });
   $("person-body").querySelector("[data-correct]").addEventListener("click", () => openCorrectForm(person.id));
+  $("person-body").querySelectorAll("[data-record]").forEach((btn) => {
+    btn.addEventListener("click", () => openRecord(btn.dataset.record));
+  });
 }
 
 function fillSearchResults(container, query, onPick) {
@@ -729,6 +733,54 @@ function senderName(value) {
   return String(value || "").trim() || "A family member";
 }
 
+function familyRecords() {
+  return (state.notes && state.notes.records) || [];
+}
+
+function recordsForPerson(personId) {
+  return familyRecords().filter((record) => (record.people || []).includes(personId));
+}
+
+function recordCard(record) {
+  return `
+    <button type="button" class="record-card" data-record="${escapeHtml(record.id)}">
+      <img src="${escapeHtml(record.src)}" alt="${escapeHtml(record.alt)}" />
+      <strong>${escapeHtml(record.title)}</strong>
+      <span>${escapeHtml(record.caption)}</span>
+    </button>
+  `;
+}
+
+function personRecordsHtml(personId) {
+  const records = recordsForPerson(personId);
+  if (!records.length) return "";
+  return `
+    <h3>Old Sicily records</h3>
+    <div class="person-records">
+      ${records.map((record) => `
+        <button type="button" class="btn" data-record="${escapeHtml(record.id)}">${escapeHtml(record.title)}</button>
+      `).join("")}
+    </div>
+  `;
+}
+
+function renderRecordsGallery() {
+  $("records-gallery").innerHTML = familyRecords().map(recordCard).join("") || "<p>No church records are listed yet.</p>";
+  $("records-gallery").querySelectorAll("[data-record]").forEach((btn) => {
+    btn.addEventListener("click", () => openRecord(btn.dataset.record));
+  });
+}
+
+function openRecord(recordId) {
+  const record = familyRecords().find((item) => item.id === recordId);
+  if (!record) return;
+  $("lightbox-title").textContent = record.title;
+  $("lightbox-image").src = record.src;
+  $("lightbox-image").alt = record.alt;
+  $("lightbox-caption").textContent = record.caption;
+  openModal("lightbox-modal");
+}
+
 function renderNotes() {
   const notes = state.notes;
   $("notes-body").innerHTML = `
@@ -740,12 +792,22 @@ function renderNotes() {
       </article>
     `).join("")}
     <article>
+      <h3>Old Sicily Records (16)</h3>
+      <p>Tap a record to see the old handwritten church page larger.</p>
+      <div class="records-gallery">
+        ${familyRecords().map(recordCard).join("")}
+      </div>
+    </article>
+    <article>
       <h3>Sources</h3>
       <ul>
         ${notes.sources.map((s) => `<li><a href="${escapeHtml(s.href)}" target="_blank" rel="noopener">${escapeHtml(s.title)}</a></li>`).join("")}
       </ul>
     </article>
   `;
+  $("notes-body").querySelectorAll("[data-record]").forEach((btn) => {
+    btn.addEventListener("click", () => openRecord(btn.dataset.record));
+  });
 }
 
 function renderFamilyChoices() {
@@ -974,6 +1036,7 @@ async function boot() {
   state.notes = await api("/api/notes");
   renderFamilyChoices();
   renderNotes();
+  renderRecordsGallery();
   renderTree();
   readableStart();
   bindTreeGestures();
@@ -988,6 +1051,10 @@ async function boot() {
   $("zoom-out").addEventListener("click", () => { state.scale = Math.max(0.22, state.scale / 1.15); applyTransform(); });
   $("zoom-fit").addEventListener("click", fitTree);
   $("notes-btn").addEventListener("click", () => openModal("notes-modal"));
+  $("records-btn").addEventListener("click", () => {
+    renderRecordsGallery();
+    openModal("records-modal");
+  });
   $("admin-btn").addEventListener("click", async () => {
     openModal("admin-modal");
     await refreshAdmin();

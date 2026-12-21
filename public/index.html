@@ -20,6 +20,7 @@
     <div class="top-actions">
       <button type="button" id="add-someone" class="btn btn-add">+ Add Someone</button>
       <button type="button" id="print-btn" class="btn btn-print">Print / Save PDF</button>
+      <a id="poster-btn" class="btn btn-poster" href="/api/poster.pdf">11×17 Poster PDF</a>
     </div>
   </header>
 
@@ -62,6 +63,7 @@
     <p>Living people are shown by name only. A star (*) means a likely link that is not yet confirmed.</p>
     <div class="footer-actions">
       <button type="button" id="notes-btn" class="text-btn">Family notes</button>
+      <button type="button" id="records-btn" class="text-btn">Old Sicily Records (16)</button>
       <button type="button" id="admin-btn" class="text-btn">Tim's Admin</button>
     </div>
   </footer>
@@ -187,6 +189,24 @@
       <button type="button" class="modal-close" data-close="notes-modal" aria-label="Close">Close</button>
       <h2 id="notes-title">Family notes</h2>
       <div id="notes-body" class="notes-body"></div>
+    </div>
+  </div>
+
+  <div id="records-modal" class="modal" hidden>
+    <div class="modal-card wide records-card" role="dialog" aria-modal="true" aria-labelledby="records-title">
+      <button type="button" class="modal-close" data-close="records-modal" aria-label="Close">Close</button>
+      <h2 id="records-title">Old Sicily Records (16)</h2>
+      <p class="records-intro">Tap a record to see it larger. These are the Pietraperzia church marriage and banns records from 1787 to 1880.</p>
+      <div id="records-gallery" class="records-gallery"></div>
+    </div>
+  </div>
+
+  <div id="lightbox-modal" class="modal lightbox-modal" hidden>
+    <div class="modal-card lightbox-card" role="dialog" aria-modal="true" aria-labelledby="lightbox-title">
+      <button type="button" class="modal-close" data-close="lightbox-modal" aria-label="Close">Close</button>
+      <h2 id="lightbox-title">Church record</h2>
+      <img id="lightbox-image" alt="" />
+      <p id="lightbox-caption" class="lightbox-caption"></p>
     </div>
   </div>
 

@@ -40,6 +40,28 @@ function assert(cond, message) {
   const philip = people.find((p) => p.id === "philip-barrile");
   assert(philip && philip.death && philip.birth, "deceased Philip keeps dates");
 
+  const home = await fetch(BASE + "/");
+  const homeHtml = await home.text();
+  assert(home.ok && homeHtml.includes("11×17 Poster PDF"), "homepage has the 11x17 poster button");
+  assert(homeHtml.includes("Old Sicily Records (16)"), "homepage has the Sicily records button");
+  assert(homeHtml.includes('name="robots" content="noindex, nofollow"'), "homepage stays noindex");
+
+  const notes = await req("/api/notes");
+  assert(notes.res.ok && Array.isArray(notes.data.records) && notes.data.records.length === 16, "notes include 16 Sicily records");
+  for (const record of notes.data.records) {
+    const img = await fetch(BASE + record.src);
+    assert(img.ok && (img.headers.get("content-type") || "").includes("image/png"), `record image is served: ${record.file}`);
+  }
+
+  const poster = await fetch(BASE + "/api/poster.pdf");
+  const posterBuf = Buffer.from(await poster.arrayBuffer());
+  assert(poster.status === 200, "poster PDF returns HTTP 200");
+  assert((poster.headers.get("content-type") || "").includes("application/pdf"), "poster PDF content type is application/pdf");
+  assert(/attachment;\s*filename="Barrile-Family-Tree-11x17-Poster.pdf"/.test(poster.headers.get("content-disposition") || ""), "poster PDF downloads as an attachment");
+  assert(posterBuf.slice(0, 5).toString() === "%PDF-", "poster PDF has a valid PDF header");
+  const preview = await fetch(BASE + "/api/poster.pdf?preview=1");
+  assert(preview.ok && /inline;/.test(preview.headers.get("content-disposition") || ""), "poster preview can open inline");
+
   const before = people.length;
   const submit = await req("/api/submissions", {
     method: "POST",
@@ -87,6 +109,20 @@ function assert(cond, message) {
   const added = live.data.people.find((p) => p.name === "Verify Child Example");
   assert(added && added.living && !added.birth, "approved living person appears with name only");
   assert(live.data.links.some((l) => l.child === added.id && l.parent === "tim"), "approved child is linked to Tim");
+
+  const updatedPoster = await fetch(BASE + "/api/poster.pdf");
+  const updatedBuf = Buffer.from(await updatedPoster.arrayBuffer());
+  const fs = require("fs");
+  const os = require("os");
+  const path = require("path");
+  const { execFileSync } = require("child_process");
+  const pdfPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "poster-verify-")), "poster.pdf");
+  fs.writeFileSync(pdfPath, updatedBuf);
+  const info = execFileSync("pdfinfo", [pdfPath], { encoding: "utf8" });
+  assert(/Pages:\s+1/.test(info), "updated poster is still exactly 1 page");
+  assert(/Page size:\s+1224 x 792 pts/.test(info), "updated poster stays 17x11 inches");
+  const text = execFileSync("pdftotext", [pdfPath, "-"], { encoding: "utf8" }).replace(/\s+/g, " ");
+  assert(text.includes("Verify Child Example"), "newly approved child appears on the poster");
 
   console.log("verification passed");
 })().catch((err) => {

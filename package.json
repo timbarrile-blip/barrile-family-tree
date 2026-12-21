@@ -7,12 +7,14 @@
   "scripts": {
     "start": "node server/index.js",
     "verify": "node scripts/verify.js",
+    "verify-poster": "node scripts/verify-poster.js",
     "test": "node scripts/test-persistence.js"
   },
   "engines": {
     "node": ">=22.0.0"
   },
   "dependencies": {
-    "express": "^4.21.2"
+    "express": "^4.21.2",
+    "pdfkit": "^0.15.2"
   }
 }

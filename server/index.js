@@ -4,6 +4,7 @@ const express = require("express");
 const notes = require("../data/notes");
 const { openDb, loadTree, rowPerson } = require("./db");
 const { initializePersistence, persistDatabase, persistenceStatus } = require("./github-store");
+const { buildPosterPdf } = require("./poster");
 
 const PORT = Number(process.env.PORT || 3000);
 const COOKIE = "barrile_admin";
@@ -352,6 +353,23 @@ app.get("/api/health", (_req, res) => {
 
 app.get("/api/tree", (_req, res) => {
   res.json(loadTree(db, { admin: false }));
+});
+
+app.get("/api/poster.pdf", async (req, res) => {
+  try {
+    const pdf = await buildPosterPdf(loadTree(db, { admin: false }));
+    const preview = String(req.query.preview || "") === "1";
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader(
+      "Content-Disposition",
+      `${preview ? "inline" : "attachment"}; filename="Barrile-Family-Tree-11x17-Poster.pdf"`
+    );
+    res.setHeader("Cache-Control", "no-store");
+    res.send(pdf);
+  } catch (err) {
+    console.error("Could not build the poster PDF:", err.message);
+    if (!res.headersSent) res.status(500).json({ error: "Could not build the poster PDF." });
+  }
 });
 
 app.get("/api/notes", (_req, res) => {
